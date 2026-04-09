@@ -301,7 +301,16 @@ def create_note_for_item(item_key: str, note_html: str, dry_run: bool):
         print("Failed to add note:", r.status_code, r.text)
 
 # ---------- Utilities ----------
+def _normalize_ws(s: str) -> str:
+    return " ".join(s.split())
+
 def highlight_hash(h: dict) -> str:
+    m = hashlib.md5()
+    m.update((_normalize_ws(h.get("text","")) + "|" + _normalize_ws(h.get("note") or "") + "|" + _normalize_ws(h.get("location") or "")).encode("utf-8"))
+    return m.hexdigest()
+
+def _legacy_highlight_hash(h: dict) -> str:
+    """Hash without whitespace normalization, for backward compat with old sent-logs."""
     m = hashlib.md5()
     m.update((h.get("text","") + "|" + (h.get("note") or "") + "|" + (h.get("location") or "")).encode("utf-8"))
     return m.hexdigest()
@@ -360,19 +369,21 @@ if __name__ == "__main__":
             msg = "[DRY RUN] Skipping notes — no Zotero item (as expected)." if DRY_RUN else "Created book but no key — skipping notes."
             print(msg); continue
 
-        # Per-title duplicate prevention
-        sent_log.setdefault(title, [])
-        already = set(sent_log[title])
+        # Per-title duplicate prevention (use normalized title as key)
+        if title != norm_t and title in sent_log:
+            sent_log.setdefault(norm_t, []).extend(sent_log.pop(title))
+        sent_log.setdefault(norm_t, [])
+        already = set(sent_log[norm_t])
 
         created_count = 0
         for h in highlights:
             h_id = highlight_hash(h)
-            if h_id in already:
+            if h_id in already or _legacy_highlight_hash(h) in already:
                 print(f"  Skipping duplicate: {h['text'][:60]}..."); continue
             html = note_html_from_highlight(h)
             create_note_for_item(item_key, html, DRY_RUN)
             if not DRY_RUN:
-                sent_log[title].append(h_id); created_count += 1
+                sent_log[norm_t].append(h_id); created_count += 1
 
         if not DRY_RUN:
             print(f"  New notes created: {created_count}")
